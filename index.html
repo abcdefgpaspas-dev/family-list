@@ -471,6 +471,7 @@ function migrate(){
 /* ===================== 描画 ===================== */
 function render(){
   if (loaded.size < 9) return;
+  processVoice();
   $('#famName').textContent = (D.meta && D.meta.name) || '岩崎家';
   $('#mems').innerHTML = Object.keys(D.members || {}).map(id => avatar(id)).join('');
 
@@ -834,6 +835,9 @@ function settingsSheet(){
     <div class="fld"><label>お店</label><div class="wrapchips">${stores().map((s, i) => `<span class="chip">${esc(s)} <button onclick="delStore(${i})" style="color:var(--warn)">×</button></span>`).join('')}</div>
       <div class="row2" style="margin-top:8px"><input class="in" id="newStore" placeholder="例：業務スーパー"><button class="btn" style="flex:0 0 auto" onclick="addStore()">追加</button></div></div>
     ${lineSettingsHtml()}
+    <div class="fld"><label>🎙 Siri（ショートカット）で追加</label>
+      <div class="wrapchips">${lists().filter(l => !l.priv).map(l => `<button class="chip" onclick="copyText(siriUrl('${l.id}'))">📋 ${esc(l.name)}</button>`).join('')}</div>
+      <div class="hint">追加先のリストを押すとSiri用のURLがコピーされます。iPhoneのショートカット「みどりのかご」に貼り付けて使います。</div></div>
     <div class="fld"><label>🔒 非公開リストの引き継ぎコード</label>
       ${PK ? `<div id="pkBox"><button class="btn small" onclick="showPK()">コードを表示</button></div>`
            : `<div class="hint">まだ非公開リストはありません（リスト追加で「自分だけ」を選ぶと作られます）</div>`}
@@ -841,6 +845,28 @@ function settingsSheet(){
       <div class="hint">機種変更や別の端末で自分の非公開リストを見るときに入力します。このコードは家族にも教えないでください。</div></div>
     <div class="fld" style="margin-top:20px"><button class="btn warn full" onclick="leave()">この端末で家族リストから抜ける</button>
       <div class="hint">データは消えません。家族コードを入れればまた参加できます。</div></div>`);
+}
+// ---- Siri連携：ショートカットは話した文章をそのまま1件（voice:true）で書き込む ----
+// アプリを開いた端末がそれを「卵と牛乳」→「卵」「牛乳」に分け、カテゴリ・通知付きで入れ直す
+const siriUrl = lid => `${window.FIREBASE_CONFIG.databaseURL}/familylist/${FAM}/items/${lid}.json`;
+const voiceBusy = new Set();
+function processVoice(){
+  const src = D.items || {};
+  for (const lid in src) {
+    if (!(D.lists || {})[lid]) continue;
+    for (const [id, it] of Object.entries(src[lid] || {})) {
+      if (!it || !it.voice || voiceBusy.has(id)) continue;
+      voiceBusy.add(id);
+      // transactionで「取った」端末だけが処理する（家族が同時に開いても二重に入らない）
+      R('items/' + lid + '/' + id).transaction(v => (v && v.voice) ? null : undefined).then(({ committed }) => {
+        if (!committed) return;
+        const names = splitNames(String(it.name || ''), listObj(lid).type !== 'todo');
+        if (!names.length) return;
+        const keep = cur; cur = lid; addItems(names, { memo: it.memo || '' }); cur = keep;
+        toast('🎙 Siriから追加：' + names.join('・'));
+      }).catch(() => voiceBusy.delete(id));
+    }
+  }
 }
 function showPK(){ $('#pkBox').innerHTML = `<div class="code pk">${PK}</div><button class="btn small" style="margin-top:6px" onclick="copyText(PK)">コピー</button>`; }
 function usePK(){
